@@ -2,6 +2,8 @@ import { Chessground } from 'chessground';
 import { Chess, SQUARES } from 'chess.js';
 import { buildIndex, keyAfter, filterGames, statsFor, START_KEY, MAX_PLY } from './explorer.js';
 import { initAnalysis } from './analysis.js';
+import { initBlunders } from './blunders.js';
+import { initTactics } from './tactics.js';
 import { initDownload } from './download.js';
 
 const positionKey = (c) => keyAfter(c.history({ verbose: true }).map((m) => m.from + m.to + (m.promotion || '')));
@@ -333,35 +335,43 @@ $('date-to').max = lastDay;
 $('date-from').placeholder = firstDay;
 $('date-to').placeholder = lastDay;
 function showView(v) {
-  prefs.view = ['analysis', 'download'].includes(v) ? v : 'explorer';
+  const was = prefs.view;
+  prefs.view = ['analysis', 'blunders', 'tactics', 'download'].includes(v) ? v : 'explorer';
   savePrefs();
   $('view-explorer').hidden = prefs.view !== 'explorer';
   $('view-analysis').hidden = prefs.view !== 'analysis';
+  $('view-blunders').hidden = prefs.view !== 'blunders';
+  $('view-tactics').hidden = prefs.view !== 'tactics';
   $('view-download').hidden = prefs.view !== 'download';
   for (const b of document.querySelectorAll('[data-view]')) {
     b.classList.toggle('on', b.dataset.view === prefs.view);
     b.setAttribute('aria-selected', String(b.dataset.view === prefs.view));
   }
   if (prefs.view === 'explorer' && cg) cg.redrawAll();
+  // Both views share the server's one Stockfish job: refresh its state when switching.
+  if (was !== prefs.view && views[prefs.view]) views[prefs.view].reconnect();
 }
+const views = {};
 
 initBoard();
 wire();
 render();
-initAnalysis({
+const onExplore = (color, sans) => {
+  prefs.color = color;
+  active = filterGames(games, prefs);
+  future = [];
+  showView('explorer');
+  setPath(sans);
+};
+views.analysis = initAnalysis({
   games,
   prefs,
   savePrefs,
-  // "Explore" on an analysis row: open that line in the explorer.
-  onExplore(color, sans) {
-    prefs.color = color;
-    active = filterGames(games, prefs);
-    future = [];
-    showView('explorer');
-    setPath(sans);
-  },
+  onExplore, // "Explore" on an analysis row: open that line in the explorer
 });
+views.blunders = initBlunders({ games, prefs, savePrefs, onExplore });
+views.tactics = initTactics({ prefs, savePrefs });
 initDownload({ games });
 showView(prefs.view);
 // Exposed for debugging and tests.
-window.explorer = { games, index, get cg() { return cg; }, get active() { return active; }, positionKey: () => positionKey(chess), START_KEY };
+window.explorer = { games, index, views, get cg() { return cg; }, get active() { return active; }, positionKey: () => positionKey(chess), START_KEY };

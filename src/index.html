@@ -15,6 +15,8 @@
     <nav class="tabs" role="tablist">
       <button data-view="explorer" role="tab">Explorer</button>
       <button data-view="analysis" role="tab">Analysis</button>
+      <button data-view="blunders" role="tab">Blunders</button>
+      <button data-view="tactics" role="tab">Tactics</button>
       <button data-view="download" role="tab">Download</button>
     </nav>
     <div class="bar-right">
@@ -152,6 +154,172 @@
       </div>
       <button id="an-more" class="ghost an-more" hidden></button>
     </section>
+  </div>
+
+  <div id="view-blunders" class="analysis" hidden>
+    <section id="bl-form" class="card an-form">
+      <div class="an-head">
+        <h3>Find your blunders</h3>
+        <span id="bl-engine" class="an-engine muted"></span>
+      </div>
+      <p class="muted an-help">Stockfish evaluates every position of the chosen games. Each of your moves is compared with the position before it: a move that drops the evaluation by more than the threshold, from your side, is listed as a blunder.</p>
+      <div class="an-modes" role="tablist" aria-label="Which games">
+        <button data-bl-mode="last" data-bl-lock role="tab">Last games</button>
+        <button data-bl-mode="dates" data-bl-lock role="tab">Date range</button>
+      </div>
+      <div class="an-grid">
+        <span class="an-label">I play</span>
+        <div class="seg" role="group" aria-label="My color">
+          <button data-bl-color="white" data-bl-lock>White</button>
+          <button data-bl-color="black" data-bl-lock>Black</button>
+          <button data-bl-color="both" data-bl-lock>Both</button>
+        </div>
+        <span class="an-label">Seconds per position</span>
+        <div class="an-inline"><input id="bl-seconds" data-bl-lock class="num-input" type="number" min="0.1" max="600" step="any" aria-label="Seconds Stockfish thinks per position"><span class="muted small">Every position of every game is analyzed, so this adds up quickly. Positions already analyzed at least this long are reused.</span></div>
+        <span class="an-label">Skip the first</span>
+        <div class="an-inline"><input id="bl-skip" data-bl-lock class="num-input" type="number" min="0" max="200" step="1" aria-label="Number of opening moves to skip"><span class="muted small">moves of each game (the opening). Their positions aren't analyzed. 0 checks every move.</span></div>
+        <span class="an-label">Blunder if it loses more than</span>
+        <div class="an-inline"><input id="bl-threshold" class="num-input" type="number" min="0.1" max="100" step="0.5" aria-label="Threshold in pawns"><span class="muted small">pawns</span>
+          <label class="bl-check"><input type="checkbox" id="bl-cap"> Treat evaluations beyond ±10 (and mates) as ±10</label></div>
+        <span class="an-label">Time control</span>
+        <div class="chips" role="group" aria-label="Time control">
+          <button data-bl-time="bullet" data-bl-lock>Bullet</button>
+          <button data-bl-time="blitz" data-bl-lock>Blitz</button>
+          <button data-bl-time="rapid" data-bl-lock>Rapid</button>
+          <button data-bl-time="classical" data-bl-lock>Classical</button>
+          <button data-bl-time="daily" data-bl-lock>Daily</button>
+        </div>
+        <span class="an-label" data-bl-only="last">Number of games</span>
+        <div class="an-inline" data-bl-only="last"><input id="bl-last" data-bl-lock class="num-input" type="number" min="1" max="100000" step="1" aria-label="Number of most recent games"><span class="muted small">Your most recent games that match the other options.</span></div>
+        <span class="an-label" data-bl-only="dates">Dates</span>
+        <div class="dates" role="group" aria-label="Date range" data-bl-only="dates">
+          <label>From <input type="date" id="bl-from" data-bl-lock></label>
+          <label>To <input type="date" id="bl-to" data-bl-lock></label>
+          <button id="bl-date-clear" data-bl-lock class="clear" title="Clear dates" aria-label="Clear dates"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <span class="an-label">Site</span>
+        <div class="seg" role="group" aria-label="Platform">
+          <button data-bl-source="all" data-bl-lock>All sites</button>
+          <button data-bl-source="chesscom" data-bl-lock>chess.com</button>
+          <button data-bl-source="lichess" data-bl-lock>Lichess</button>
+        </div>
+      </div>
+      <p id="bl-summary" class="an-summary"></p>
+      <p id="bl-est" class="an-est"></p>
+      <div class="an-actions">
+        <button id="bl-run" class="primary">Analyze with Stockfish…</button>
+      </div>
+      <div id="bl-confirm" class="an-confirm" hidden>
+        <p id="bl-confirm-text"></p>
+        <div class="an-actions">
+          <button id="bl-go" class="primary"></button>
+          <button id="bl-cancel" class="ghost">Cancel</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="bl-progress" class="card an-progress" hidden>
+      <div class="progress"><div id="bl-bar" class="bar-fill"></div></div>
+      <div class="an-progress-row">
+        <span id="bl-progress-text"></span>
+        <button id="bl-stop" class="ghost">Stop</button>
+      </div>
+    </section>
+
+    <section id="bl-results" class="card an-results" hidden>
+      <div class="bl-results-top">
+        <h3 id="bl-results-head" class="an-results-head"></h3>
+        <label class="bl-sort">Sort by
+          <select id="bl-sort">
+            <option value="drop">Biggest drop</option>
+            <option value="newest">Newest game</option>
+            <option value="oldest">Oldest game</option>
+            <option value="time">Time control</option>
+          </select>
+        </label>
+      </div>
+      <div id="bl-breakdown" class="bl-breakdown"></div>
+      <div class="an-table-wrap">
+        <table class="an-table">
+          <thead><tr><th>#</th><th>Lost</th><th title="From your side: before your move → after it">Eval</th><th>Your move</th><th>Best</th><th>Game</th><th></th></tr></thead>
+          <tbody id="bl-body"></tbody>
+        </table>
+      </div>
+      <button id="bl-more" class="ghost an-more" hidden></button>
+    </section>
+  </div>
+
+  <div id="view-tactics" hidden>
+    <div class="analysis t-top">
+      <section class="card">
+        <div class="an-head">
+          <h3>Tactics from your games</h3>
+          <span id="t-engine" class="an-engine muted"></span>
+        </div>
+        <p id="t-server" class="an-engine warn dl-server" hidden></p>
+        <p class="muted an-help">Positions from your games where your opponent's move gave you a chance:
+          the evaluation before their move was +2.00 or worse for you, exactly one move gains more
+          than 3 pawns, and every other move is clearly worse (by the amount chosen below). The scan runs in the background, and you can solve puzzles while it goes.</p>
+        <div class="t-scan-row">
+          <button id="t-scan" class="primary" hidden>Scan my games</button>
+          <button id="t-stop" hidden>Stop</button>
+          <span id="t-scan-status" class="muted"></span>
+        </div>
+        <div id="t-progress" class="progress t-progress" hidden><div id="t-bar" class="bar-fill"></div></div>
+      </section>
+      <div id="t-filters" class="filters t-filters" hidden>
+        <div id="t-color" class="seg" role="group" aria-label="My color">
+          <button data-c="both">Both</button><button data-c="white">White</button><button data-c="black">Black</button>
+        </div>
+        <div id="t-gap" class="seg" role="group" aria-label="How much worse the next best move must be" title="How much worse the next best move must be than the solution">
+          <span class="seg-label">Next best ≥</span><button data-gap="100">1</button><button data-gap="200">2</button><button data-gap="300">3</button><span class="seg-label">pawns worse</span>
+        </div>
+        <div class="chips"><button id="t-missed" title="Only positions where you didn't play the move in the game">Missed in the game</button></div>
+        <span id="t-pool" class="muted small"></span>
+      </div>
+    </div>
+
+    <main id="t-main" class="layout t-layout" hidden>
+      <div id="t-board-col" class="board-col">
+        <div id="t-board-shell" class="board-shell t-board-shell">
+          <div id="t-board"></div>
+          <div id="t-promo" class="t-promo" hidden></div>
+          <div id="t-wrong" class="wrong-x" hidden><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50"/><path d="M35 35 L65 65 M65 35 L35 65"/></svg></div>
+        </div>
+        <div id="t-controls" class="controls" hidden>
+          <button id="t-reset" class="ghost" title="Back to the puzzle position (up arrow)">Puzzle</button>
+          <button id="t-back" class="icon" title="Back (left arrow)"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <button id="t-forward" class="icon" title="Forward (right arrow)"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+          <button id="t-flip" class="ghost" title="Flip board (F)">Flip</button>
+        </div>
+      </div>
+
+      <aside class="panel t-panel">
+        <div id="t-context" class="t-context"></div>
+        <div id="t-puzzle">
+          <p id="t-prompt" class="t-prompt"></p>
+          <p id="t-wrong-count" class="t-wrong-count"></p>
+          <div id="t-actions" class="t-actions">
+            <button id="t-hint" class="ghost">Hint</button>
+            <button id="t-show" class="ghost">Show solution</button>
+            <button id="t-next" class="ghost" title="Skip to another puzzle (N)">Skip</button>
+          </div>
+        </div>
+        <div id="t-solved" hidden>
+          <div class="t-result"><span id="t-result-head" class="t-head"></span> <b id="t-result-move" class="t-move"></b></div>
+          <div id="t-facts" class="t-facts"></div>
+          <p id="t-game-move" class="t-game-move"></p>
+          <button id="t-next2" class="primary t-next">Next puzzle</button>
+          <div class="t-analysis">
+            <div class="t-eval-row"><span id="t-eval" class="ev even">…</span><span class="muted small">your side · Stockfish</span><span id="t-depth" class="muted small"></span></div>
+            <div id="t-lines" class="t-lines"></div>
+            <div id="t-line" class="path t-path"></div>
+            <p class="muted small">Move pieces freely to explore. Click a line to play its first move. ← → step through, ↑ back to the puzzle, N for the next puzzle.</p>
+          </div>
+        </div>
+        <p id="t-score" class="muted small"></p>
+      </aside>
+    </main>
   </div>
 
   <div id="view-download" class="analysis" hidden>

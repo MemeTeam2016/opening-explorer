@@ -6,7 +6,7 @@ import OPENINGS from './openings-data.json';
 const $ = (id) => document.getElementById(id);
 const TIME_CLASSES = ['bullet', 'blitz', 'rapid', 'classical', 'daily'];
 const SHOW_STEP = 200;
-const API_VERSION = 3; // must match serve.mjs
+const API_VERSION = 5; // must match serve.mjs
 const MIN_SECONDS = 0.1;
 const MAX_SECONDS = 600;
 
@@ -171,6 +171,10 @@ export function initAnalysis({ games, prefs, savePrefs, onExplore }) {
     return { pos, games: gms };
   }
 
+  // The server runs one job at a time; one started from the Blunders tab is shown here only
+  // as "busy", and its results are not fetched.
+  const foreign = (j) => !!(j && j.meta && j.meta.kind === 'blunders');
+
   // ---------- server ----------
   async function api(path, body) {
     const res = await fetch(path, body
@@ -199,10 +203,13 @@ export function initAnalysis({ games, prefs, savePrefs, onExplore }) {
     renderEngine();
     if (!server) return;
     try {
-      const { job: j } = await api('/api/job');
-      if (j) {
+      const { job: j } = await api('/api/job?from=1000000000');
+      if (j && foreign(j)) {
         job = j;
-        Object.assign(evals, j.results);
+        if (j.status === 'running') startPolling();
+      } else if (j) {
+        job = (await api('/api/job')).job;
+        Object.assign(evals, job.results);
         if (j.status === 'running' && j.meta) {
           // Picking up a run that is still going: show its selection.
           Object.assign(an, j.meta);
@@ -224,9 +231,9 @@ export function initAnalysis({ games, prefs, savePrefs, onExplore }) {
 
   async function poll() {
     try {
-      const { job: j } = await api('/api/job');
+      const { job: j } = await api(foreign(job) ? '/api/job?from=1000000000' : '/api/job');
       job = j;
-      if (j) Object.assign(evals, j.results);
+      if (j && !foreign(j)) Object.assign(evals, j.results);
       if (!j || j.status !== 'running') clearInterval(pollTimer);
     } catch {
       clearInterval(pollTimer);
@@ -330,6 +337,14 @@ export function initAnalysis({ games, prefs, savePrefs, onExplore }) {
 
   function renderProgress() {
     const el = $('an-progress');
+    if (foreign(job)) {
+      el.hidden = job.status !== 'running';
+      $('an-bar').style.width = (job.total ? (100 * job.done) / job.total : 0) + '%';
+      $('an-progress-text').textContent = `The Blunders tab is analyzing (${fmtInt(job.done)} of ${fmtInt(job.total)} positions). Wait for it to finish or stop it there.`;
+      $('an-stop').hidden = true;
+      syncForm();
+      return;
+    }
     if (!job || (job.status !== 'running' && !job.done && job.status !== 'error')) { el.hidden = true; return; }
     el.hidden = false;
     const pctDone = job.total ? (100 * job.done) / job.total : 0;
@@ -465,5 +480,5 @@ export function initAnalysis({ games, prefs, savePrefs, onExplore }) {
   renderAll();
   connect();
 
-  return { refresh: renderAll };
+  return { refresh: renderAll, reconnect: connect };
 }

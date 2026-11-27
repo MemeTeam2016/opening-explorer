@@ -4,7 +4,10 @@ A local tool for exploring the openings in **your own games**. It downloads all 
 from chess.com and Lichess into one local database. A Lichess-style explorer then shows, for
 any position, which moves were played in your games, how often, and how they turned out for
 you (won / drawn / lost). An **Analysis** view runs Stockfish on your games and ranks the
-positions you reached from worst to best for you.
+positions you reached from worst to best for you, and a **Blunders** view runs it on every
+move of your games and lists the moves where you threw away more than 3 pawns. A
+**Tactics** view finds positions in your games where only one move wins big, and lets you
+solve them as puzzles.
 
 Everything runs on your computer, with no CDN. The explorer needs no server. Analysis uses a
 small local server, because a web page can't start Stockfish on its own. The downloader talks
@@ -174,14 +177,96 @@ replaces the shallower one. Nothing is ever removed from that file. Analysis run
 going if you close or reload the page, and the page picks it up again when reopened. The API
 only answers requests from this page on localhost.
 
+## 4. Find your blunders
+
+Start the server the same way (`Open Analysis.cmd`) and click **Blunders** at the top.
+
+1. Pick the games: **Last games** (your most recent *N* that match the other options) or
+   **Date range**, plus **I play** (White, Black or Both), the **time controls** and the **site**.
+   **Skip the first** *N* moves (default 5) leaves out your first moves of each game, the
+   opening: they aren't checked and their positions aren't analyzed. Set it to 0 to check
+   every move.
+2. Choose **Seconds per position**, as in Analysis (default 1 s here, from 0.1 to 600).
+   Every position of every chosen game is analyzed, so the page shows how many *different*
+   positions that is and an **estimated time** of *positions still to analyze × seconds*.
+   For scale: a blitz game is about 70 positions, so 50 games at 1 s is roughly an hour.
+3. Click **Analyze with Stockfish…** and confirm. Blunders appear while it runs.
+
+A move is a **blunder** when the evaluation from your side drops by **more than** the
+threshold (default 3 pawns) between the position before your move and the position after it.
+With **Treat evaluations beyond ±10 (and mates) as ±10** on (the default), both evaluations are
+clamped to ±10 first, so going from +15 to +11, or from a forced mate to +8, doesn't count,
+while walking into a mate or dropping from +2 to −8 does. The threshold and that box only
+change how the results are read: no new analysis is needed when you change them.
+
+Each row shows how much was lost, the evaluation before → after your move, the move you
+played, Stockfish's best move instead, and the game (Lichess links open at that position).
+**Board** opens the position before your move in the explorer. Sort by biggest drop, newest
+or oldest game, or time control. Above the table, a line per time control counts blunders
+per game among the games that are fully analyzed.
+
+Evaluations are shared with the Analysis view through `data/evals.json` (same rules: reused
+when searched at least as long, never deleted), so positions analyzed in one are reused by
+the other. The server runs one Stockfish job at a time: while one view's run is going, the
+other shows its progress and waits.
+
+## 5. Tactics from your games
+
+The **Tactics** tab turns your own games into puzzles: positions where your opponent's move
+gave you a chance and only one move takes it.
+
+A position counts when it was your move in one of your games and:
+
+- the evaluation **just before your opponent's last move** was **+2.00 or worse** for you, and
+- **exactly one** of your moves gains **more than 3 pawns** over that evaluation (the next
+  best move gains 3 or less), and
+- the next best move is **clearly worse** than the solution: at least 2 pawns worse by
+  default. The **Next best ≥ 1 / 2 / 3 pawns worse** buttons change this without rescanning,
+  because the scan keeps every position that passes the first two rules.
+
+Mates count as huge gains. Positions with only one legal move are skipped.
+
+**Scanning.** Click **Scan N games** (needs the local server, as for Analysis). The scan runs
+in the server in the background, newest games first, on **10 threads** (10 single-thread
+Stockfish engines side by side). To change that, add `"tacticsThreads": 6` (or any number) to
+`config.json` and restart the server. Puzzles appear as they're found, so you can start solving right away.
+Each game gets a quick pass (30,000 nodes per position) that keeps likely candidates, and
+each candidate is then checked again with a deep search (1,000,000 nodes); only positions
+that pass the rule at that depth are kept. Searches are node-limited with a cleared hash, so
+the same game always gives the same puzzles, whatever the thread count. On an 8-core PC with
+10 threads this takes about 0.63 s per game, so roughly 3.5–4 hours for 20,000 games (14
+threads is only slightly faster, since an 8-core CPU runs 2 threads per core at reduced speed). **Stop** pauses it; the next scan continues with the
+games not done yet, including newly downloaded ones. While an Analysis or Blunders run is
+going, the scan waits.
+
+Results are saved in `data/tactics.json` (its own file; the games database is only read).
+
+**Solving.** The board shows the position before your opponent's move, then plays it. Find
+the only good move: a wrong move flashes an ✕ and is taken back. **Hint** marks the piece to
+move, **Show solution** plays it, **Skip** (or `N`) moves on.
+
+Once solved, the board becomes an analysis board: the evaluation before their move, after
+the solution and after the next best move, what you played in the actual game, a link to the
+game, and live Stockfish lines (3 lines, your side's view) for whatever position you're
+looking at. Move pieces freely to explore, click a line to play its first move, use ← → to
+step and ↑ to go back to the puzzle. **Next puzzle** picks another one at random, preferring
+ones you haven't solved yet (remembered in your browser). Filter by color, or show only the
+puzzles you **missed in the game**.
+
 ## Tests
 
 ```bash
 node test/explorer.test.mjs
+node test/blunders.test.mjs
+node test/tactics.test.mjs
 ```
 
-This replays every game with chess.js and checks the explorer's counts for every position
-against that brute-force count, with several filter combinations.
+The first replays every game with chess.js and checks the explorer's counts for every position
+against that brute-force count, with several filter combinations. The second checks the
+positions the blunder finder uses against chess.js, its game filters, and the blunder rule
+(threshold, the ±10 cap, mates, Black's side) on made-up evaluations. The third checks the
+tactics rule on made-up evaluations and, if Stockfish is found, scans a few short games
+(one with a hanging queen, one quiet).
 
 ## Files
 
@@ -192,11 +277,13 @@ against that brute-force count, with several filter combinations.
 | `src/explorer.js` | Position index and statistics |
 | `src/index.html`, `src/style.css` | Page and styles; `build.mjs` copies/bundles them |
 | `src/analysis.js` | Analysis view (selection, estimate, results) |
+| `src/blunders.js`, `src/blunders-core.js` | Blunders view, and the move collection and blunder rule it uses |
 | `src/download.js` | Download view (usernames, download progress) |
+| `src/tactics.js`, `tactics.mjs` | Tactics view (puzzles, analysis board), and the background scan in the server |
 | `serve.mjs`, `engine.mjs` | Local server with the analysis API, and the Stockfish (UCI) wrapper |
 | `build.mjs` | Build script (also turns `openings/*.tsv` into `src/openings-data.json`) |
 | `openings/` | Lichess opening names (`a.tsv`–`e.tsv`) and the script that indexes them |
-| `data/` | Your games, backups and `evals.json` (git-ignored) |
+| `data/` | Your games, backups, `evals.json` and `tactics.json` (git-ignored) |
 | `config.json` | Your usernames and Stockfish path (git-ignored) |
 
 ## Credits and licenses

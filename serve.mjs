@@ -13,16 +13,19 @@ import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from '
 import { spawn } from 'node:child_process';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cpus } from 'node:os';
 import { Engine, findStockfish, hashForMovetime } from './engine.mjs';
+import { createTactics } from './tactics.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const dataDir = process.env.EXPLORER_DATA_DIR || join(root, 'data');
 const port = Number(process.env.PORT) || 5175;
 // Bump when the API changes, so an open page can tell that this server is out of date.
-const API_VERSION = 3;
+const API_VERSION = 5;
 const DEFAULT_MOVETIME = 10000;
 const MIN_MOVETIME = 100;
 const MAX_MOVETIME = 600000; // 10 minutes per position
+const MAX_JOB_POSITIONS = 500000;
 const clampMovetime = (ms) => {
   const n = Math.round(Number(ms));
   return Number.isFinite(n) ? Math.min(MAX_MOVETIME, Math.max(MIN_MOVETIME, n)) : DEFAULT_MOVETIME;
@@ -43,14 +46,30 @@ const configPath = process.env.EXPLORER_CONFIG || join(root, 'config.json');
 try { config = JSON.parse(readFileSync(configPath, 'utf8')); } catch { /* optional */ }
 const enginePath = findStockfish(config.stockfish, root);
 const engine = enginePath ? new Engine(enginePath) : null;
+// A small second engine for the Tactics board's live analysis, so it answers right away
+// even while a long analysis or the tactics scan is running.
+const liveEngine = enginePath ? new Engine(enginePath, { threads: 4, hash: 128 }) : null;
 
 // evals.json only ever grows: one entry per position (FEN without move counters).
 let evals = { version: 1, entries: {} };
+// The file gets large once every move of many games is analyzed, so it's written at most
+// every few seconds during a run (and always when a run ends).
+const SAVE_EVERY = 5000;
+let saveTimer = null;
+let lastSave = 0;
+function saveSoon() {
+  if (saveTimer) return;
+  const wait = Math.max(0, SAVE_EVERY - (Date.now() - lastSave));
+  saveTimer = setTimeout(saveEvals, wait);
+}
 if (existsSync(evalsPath)) {
   evals = JSON.parse(readFileSync(evalsPath, 'utf8')); // a damaged file stops the server rather than being replaced
   evals.entries ||= {};
 }
 function saveEvals() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  lastSave = Date.now();
   mkdirSync(dataDir, { recursive: true });
   const tmp = evalsPath + '.tmp';
   writeFileSync(tmp, JSON.stringify(evals));
@@ -140,7 +159,9 @@ function startDownload() {
 // ---------- the job (one at a time) ----------
 let job = null;
 
-function jobView(full) {
+// `from`: only include results for the job's positions from that index on (positions are
+// analyzed in order, so a page that already has the first N can ask for the rest).
+function jobView(full, from = 0) {
   if (!job) return null;
   const v = {
     id: job.id, status: job.status, total: job.fens.length, done: job.done, fromCache: job.fromCache,
@@ -150,7 +171,9 @@ function jobView(full) {
   if (full) {
     v.meta = job.meta;
     v.results = {};
-    for (const f of job.fens) { const e = cached(f, job.movetime); if (e) v.results[f] = e; }
+    v.from = Math.max(0, Math.min(job.fens.length, from | 0));
+    v.next = job.done;
+    for (let i = v.from; i < job.fens.length; i++) { const f = job.fens[i]; const e = cached(f, job.movetime); if (e) v.results[f] = e; }
   }
   return v;
 }
@@ -169,7 +192,7 @@ async function runJob() {
       if (!old || old.movetime < j.movetime) {
         evals.entries[posKey(fen)] = { ...r, movetime: j.movetime, engine: engine.name, at: new Date().toISOString() };
       }
-      saveEvals();
+      saveSoon();
       j.done++;
     }
     if (j.status === 'running') j.status = 'done';
@@ -177,7 +200,27 @@ async function runJob() {
     j.status = 'error';
     j.error = e.message;
   }
+  if (saveTimer) saveEvals();
   j.finishedAt = Date.now();
+}
+
+// ---------- tactics (scan in tactics.mjs) + live analysis ----------
+// Threads for the tactics scan (one single-thread Stockfish each): "tacticsThreads" in
+// config.json, default 10, never more than the computer has.
+const TACTICS_THREADS = Math.max(1, Math.min(cpus().length, Math.round(Number(config.tacticsThreads)) || 10));
+const tactics = createTactics({ dataDir, enginePath, busy: () => !!(job && job.status === 'running'), workers: TACTICS_THREADS });
+
+// One live search at a time; a newer request stops the one in progress.
+let live = Promise.resolve();
+let liveSeq = 0;
+function liveSearch(fen, multipv, movetime) {
+  const my = ++liveSeq;
+  liveEngine.stop();
+  live = live.catch(() => {}).then(async () => {
+    if (my !== liveSeq) return null; // a newer request is already waiting
+    return liveEngine.search(fen, { movetime, multipv });
+  });
+  return live.then((r) => (my === liveSeq ? r : null));
 }
 
 // ---------- http ----------
@@ -206,7 +249,7 @@ function allowed(req) {
   return true;
 }
 
-async function api(req, res, path) {
+async function api(req, res, path, query) {
   if (!allowed(req)) return send(res, 403, { error: 'forbidden' });
   if (path === '/api/status' && req.method === 'GET') {
     if (engine && !engine.name) { try { await engine.start(); } catch { /* reported below */ } }
@@ -217,22 +260,23 @@ async function api(req, res, path) {
     });
   }
   if (path === '/api/lookup' && req.method === 'POST') {
-    const { fens, movetime } = await readJson(req);
+    const { fens, movetime } = await readJson(req, 80e6);
     if (!Array.isArray(fens)) return send(res, 400, { error: 'fens must be an array' });
     const mt = clampMovetime(movetime ?? DEFAULT_MOVETIME);
     const out = {};
     for (const f of fens) { if (typeof f === 'string') { const e = cached(f, mt); if (e) out[f] = e; } }
     return send(res, 200, { evals: out, movetime: mt });
   }
-  if (path === '/api/job' && req.method === 'GET') return send(res, 200, { job: jobView(true) });
+  if (path === '/api/job' && req.method === 'GET') return send(res, 200, { job: jobView(true, Number(query.get('from')) || 0) });
   if (path === '/api/job' && req.method === 'POST') {
     if (!engine) return send(res, 503, { error: 'Stockfish not found' });
     if (job && job.status === 'running') return send(res, 409, { error: 'An analysis is already running' });
-    const { fens, meta, movetime } = await readJson(req);
+    const { fens, meta, movetime } = await readJson(req, 80e6);
     const mt = clampMovetime(movetime ?? DEFAULT_MOVETIME);
     if (!Array.isArray(fens) || !fens.length) return send(res, 400, { error: 'no positions' });
     if (!fens.every((f) => typeof f === 'string' && FEN_RE.test(f))) return send(res, 400, { error: 'bad FEN' });
     const unique = [...new Set(fens)];
+    if (unique.length > MAX_JOB_POSITIONS) return send(res, 400, { error: `Too many positions (${unique.length}); at most ${MAX_JOB_POSITIONS} per run.` });
     job = {
       id: Date.now().toString(36), status: 'running', fens: unique, done: 0, meta: meta ?? null, movetime: mt, hash: hashForMovetime(mt),
       fromCache: unique.filter((f) => cached(f, mt)).length, startedAt: Date.now(), finishedAt: null,
@@ -259,6 +303,27 @@ async function api(req, res, path) {
     startDownload();
     return send(res, 200, { download: dlView() });
   }
+  if (path === '/api/tactics' && req.method === 'GET') {
+    const from = Math.max(0, Number(query.get('from')) || 0);
+    return send(res, 200, { ...tactics.view(), from, list: tactics.puzzles(from) });
+  }
+  if (path === '/api/tactics/new' && req.method === 'GET') return send(res, 200, { newGames: tactics.newGames() });
+  if (path === '/api/tactics/scan' && req.method === 'POST') {
+    const { action } = await readJson(req, 1e4);
+    if (action === 'stop') return send(res, 200, tactics.stop());
+    if (action !== 'start') return send(res, 400, { error: 'action must be start or stop' });
+    if (!engine) return send(res, 503, { error: 'Stockfish not found' });
+    try { return send(res, 200, await tactics.start()); } catch (e) { return send(res, 409, { error: e.message }); }
+  }
+  if (path === '/api/eval' && req.method === 'POST') {
+    if (!liveEngine) return send(res, 503, { error: 'Stockfish not found' });
+    const { fen, multipv, movetime } = await readJson(req, 1e4);
+    if (typeof fen !== 'string' || !FEN_RE.test(fen)) return send(res, 400, { error: 'bad FEN' });
+    const mpv = Math.min(5, Math.max(1, Number(multipv) || 3));
+    const mt = Math.min(10000, Math.max(100, Number(movetime) || 2000));
+    const r = await liveSearch(fen, mpv, mt);
+    return send(res, 200, r ? { fen, ...r } : { fen, superseded: true });
+  }
   if (path === '/api/job/stop' && req.method === 'POST') {
     if (job && job.status === 'running') { job.status = 'stopped'; engine.stop(); }
     return send(res, 200, { job: jobView(false) });
@@ -267,9 +332,10 @@ async function api(req, res, path) {
 }
 
 createServer(async (req, res) => {
-  let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const url = new URL(req.url, 'http://x');
+  let path = decodeURIComponent(url.pathname);
   try {
-    if (path.startsWith('/api/')) return await api(req, res, path);
+    if (path.startsWith('/api/')) return await api(req, res, path, url.searchParams);
     if (path === '/') path = '/index.html';
     const file = files[path];
     if (!file) { res.writeHead(404); res.end('Not found'); return; }
@@ -294,4 +360,4 @@ createServer(async (req, res) => {
   if (process.argv.includes('--open')) spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
 });
 
-process.on('SIGINT', () => { engine?.quit(); process.exit(0); });
+process.on('SIGINT', () => { if (saveTimer) saveEvals(); tactics.flush(); engine?.quit(); liveEngine?.quit(); process.exit(0); });

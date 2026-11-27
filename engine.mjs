@@ -43,8 +43,11 @@ export function hashForMovetime(ms) {
 }
 
 export class Engine {
-  constructor(path) {
+  // opts.threads: CPU threads (default: all but two). Small helper engines use 1.
+  constructor(path, opts = {}) {
     this.path = path;
+    this.opts = opts;
+    this.multipv = 1;
     this.name = null;
     this.proc = null;
     this.buf = '';
@@ -73,7 +76,7 @@ export class Engine {
       return l === 'uciok';
     });
     // Leave a couple of cores free so the computer stays responsive.
-    const threads = Math.max(1, cpus().length - 2);
+    const threads = this.opts.threads || Math.max(1, cpus().length - 2);
     this.threads = threads;
     this.send(`setoption name Threads value ${threads}`);
     this.send('isready');
@@ -133,6 +136,48 @@ export class Engine {
       if (pv) out.pv = pv[1].split(' ').slice(0, 8);
     }
     return out;
+  }
+
+  // Searches one position and returns up to `multipv` lines, best first, each with the move,
+  // score (White's point of view) and principal variation. Limit by `nodes` or by `movetime`
+  // in ms. `fresh` clears the hash first, so a node-limited search always gives the same
+  // result (the tactics scan uses this).
+  //   -> { lines: [{ move, cp, mate, pv: [uci], depth }], over?: 'checkmate'|'stalemate' }
+  async search(fen, { nodes, movetime, multipv = 1, fresh = false } = {}) {
+    const c = new Chess(fen);
+    if (c.isCheckmate()) return { lines: [], over: 'checkmate' };
+    if (c.isStalemate()) return { lines: [], over: 'stalemate' };
+    await this.start();
+    if (!this.hash) await this.setHash(this.opts.hash || hashForMovetime(movetime || 1000));
+    if (this.multipv !== multipv) {
+      this.send(`setoption name MultiPV value ${multipv}`);
+      this.multipv = multipv;
+    }
+    if (fresh) {
+      this.send('ucinewgame');
+      this.send('isready');
+      await this.waitFor((l) => l === 'readyok');
+    }
+    const sign = fen.split(' ')[1] === 'w' ? 1 : -1;
+    const lines = [];
+    const onInfo = (l) => {
+      if (!l.startsWith('info ') || !l.includes(' pv ') || !l.includes(' score ')) return;
+      if (l.includes(' lowerbound') || l.includes(' upperbound')) return;
+      const k = Number((l.match(/ multipv (\d+)/) || [0, 1])[1]) - 1;
+      const cp = l.match(/ score cp (-?\d+)/);
+      const mate = l.match(/ score mate (-?\d+)/);
+      const pv = l.match(/ pv (.+)$/)[1].split(' ');
+      lines[k] = {
+        move: pv[0], cp: cp ? sign * Number(cp[1]) : null, mate: mate ? sign * Number(mate[1]) : null,
+        pv: pv.slice(0, 12), depth: Number((l.match(/ depth (\d+)/) || [0, 0])[1]),
+      };
+    };
+    this.listeners.push(onInfo);
+    this.send(`position fen ${fen}`);
+    this.send(nodes ? `go nodes ${nodes}` : `go movetime ${movetime || 1000}`);
+    await this.waitFor((l) => l.startsWith('bestmove'));
+    this.listeners.splice(this.listeners.indexOf(onInfo), 1);
+    return { lines: lines.filter(Boolean) };
   }
 
   stop() { if (this.proc) this.send('stop'); }

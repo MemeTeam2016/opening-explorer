@@ -202,11 +202,14 @@ export function createTactics({ dataDir, enginePath, busy = () => false, workers
     }
   }
 
-  async function start() {
+  // keys: optional list of game keys to limit the scan to (the page's "Last games" / "Date
+  // range" choice); without it every game not scanned yet is scanned.
+  async function start(keys) {
     if (!enginePath) throw new Error('Stockfish not found');
     if (loadError) throw new Error(loadError);
     if (scan && scan.status === 'running') return view();
-    const { todo } = pending();
+    let { todo } = pending();
+    if (keys) { const want = new Set(keys); todo = todo.filter((g) => want.has(g.key)); }
     const n = Math.max(1, Math.min(todo.length || 1, threads));
     scan = { status: 'running', done: 0, todo: todo.length, found: 0, startedAt: Date.now(), finishedAt: null, workers: n };
     const run = scan;
@@ -243,6 +246,7 @@ export function createTactics({ dataDir, enginePath, busy = () => false, workers
     stop,
     puzzles: (from = 0) => db.puzzles.slice(from),
     newGames: () => pending().todo.length,
+    scannedKeys: () => [...scanned],
     flush: () => { if (saveTimer) save(); },
   };
 }

@@ -6,7 +6,7 @@ import OPENINGS from './openings-data.json';
 const $ = (id) => document.getElementById(id);
 const TIME_CLASSES = ['bullet', 'blitz', 'rapid', 'classical', 'daily'];
 const SHOW_STEP = 200;
-const API_VERSION = 5; // must match serve.mjs
+const API_VERSION = 6; // must match serve.mjs
 const MIN_SECONDS = 0.1;
 const MAX_SECONDS = 600;
 

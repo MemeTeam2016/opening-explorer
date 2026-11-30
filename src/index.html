@@ -260,6 +260,19 @@
         <p class="muted an-help">Positions from your games where your opponent's move gave you a chance:
           the evaluation before their move was +2.00 or worse for you, exactly one move gains more
           than 3 pawns, and every other move is clearly worse (by the amount chosen below). The scan runs in the background, and you can solve puzzles while it goes.</p>
+        <div class="an-modes" role="tablist" aria-label="Which games">
+          <button data-t-pick="all" role="tab">All games</button>
+          <button data-t-pick="last" role="tab">Last games</button>
+          <button data-t-pick="dates" role="tab">Date range</button>
+        </div>
+        <div class="an-inline" data-t-only="last"><input id="t-last" class="num-input" type="number" min="1" max="100000" step="1" aria-label="Number of most recent games"><span class="muted small">most recent games</span></div>
+        <div class="dates" role="group" aria-label="Date range" data-t-only="dates">
+          <label>From <input type="date" id="t-from"></label>
+          <label>To <input type="date" id="t-to"></label>
+          <button id="t-date-clear" class="clear" title="Clear dates" aria-label="Clear dates"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <p id="t-pick-summary" class="t-pick-summary"></p>
+        <p class="muted small t-pick-help">Scans cover only these games, and only their puzzles are shown. Change it any time, also after scanning, to narrow the puzzles down.</p>
         <div class="t-scan-row">
           <button id="t-scan" class="primary" hidden>Scan my games</button>
           <button id="t-stop" hidden>Stop</button>

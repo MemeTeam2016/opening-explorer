@@ -19,11 +19,11 @@ only to the public chess.com and Lichess APIs.
    it with the default options.
 2. **Get this project.** On this GitHub page click **Code → Download ZIP**, then unzip it
    somewhere, for example your Documents folder. (Or `git clone` it.)
-3. **Get Stockfish** (only needed for the Analysis tab). Download the Windows build from
-   [stockfishchess.org/download](https://stockfishchess.org/download/) and unzip it in your
-   **Downloads** folder, or in a folder named `engine` inside this project. It's found
-   automatically in either place. If your PC is older and the "AVX2" build doesn't run, try the
-   build marked for older CPUs.
+3. **Get Stockfish** (needed for the Analysis, Blunders and Tactics tabs). Download the
+   Windows build from [stockfishchess.org/download](https://stockfishchess.org/download/)
+   (Stockfish 19 or newer ships one "universal" build that picks the fastest code for your CPU)
+   and unzip it in your **Downloads** folder, or in a folder named `engine` inside this project.
+   It's found automatically in either place.
 4. **Double-click `Open Analysis.cmd`.** The first time, it installs what it needs (about a
    minute). Then it opens the app in your browser. Keep the black window open while you use it;
    closing it stops the app.
@@ -57,7 +57,7 @@ list, so several accounts work too:
 {
   "chesscom": ["your-chess.com-name"],
   "lichess": ["your-lichess-name"],
-  "stockfish": "C:/path/to/stockfish-windows-x86-64-avx2.exe"
+  "stockfish": "C:/path/to/stockfish-windows-x86-64-universal.exe"
 }
 ```
 
@@ -225,6 +225,11 @@ A position counts when it was your move in one of your games and:
   because the scan keeps every position that passes the first two rules.
 
 Mates count as huge gains. Positions with only one legal move are skipped.
+
+**Which games.** At the top, choose **All games**, **Last games** (your most recent *N*) or
+**Date range**. This decides both which games a scan covers and which puzzles are shown, so
+you can pick fewer games before scanning, or narrow the puzzles down later without
+rescanning. The line below it says how many of those games aren't scanned yet.
 
 **Scanning.** Click **Scan N games** (needs the local server, as for Analysis). The scan runs
 in the server in the background, newest games first, on **10 threads** (10 single-thread

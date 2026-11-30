@@ -21,7 +21,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const dataDir = process.env.EXPLORER_DATA_DIR || join(root, 'data');
 const port = Number(process.env.PORT) || 5175;
 // Bump when the API changes, so an open page can tell that this server is out of date.
-const API_VERSION = 5;
+const API_VERSION = 6;
 const DEFAULT_MOVETIME = 10000;
 const MIN_MOVETIME = 100;
 const MAX_MOVETIME = 600000; // 10 minutes per position
@@ -307,13 +307,14 @@ async function api(req, res, path, query) {
     const from = Math.max(0, Number(query.get('from')) || 0);
     return send(res, 200, { ...tactics.view(), from, list: tactics.puzzles(from) });
   }
-  if (path === '/api/tactics/new' && req.method === 'GET') return send(res, 200, { newGames: tactics.newGames() });
+  if (path === '/api/tactics/new' && req.method === 'GET') return send(res, 200, { newGames: tactics.newGames(), scanned: tactics.scannedKeys() });
   if (path === '/api/tactics/scan' && req.method === 'POST') {
-    const { action } = await readJson(req, 1e4);
+    const { action, keys } = await readJson(req, 10e6);
     if (action === 'stop') return send(res, 200, tactics.stop());
+    if (keys != null && !(Array.isArray(keys) && keys.every((k) => typeof k === 'string'))) return send(res, 400, { error: 'keys must be a list of game keys' });
     if (action !== 'start') return send(res, 400, { error: 'action must be start or stop' });
     if (!engine) return send(res, 503, { error: 'Stockfish not found' });
-    try { return send(res, 200, await tactics.start()); } catch (e) { return send(res, 409, { error: e.message }); }
+    try { return send(res, 200, await tactics.start(keys ?? undefined)); } catch (e) { return send(res, 409, { error: e.message }); }
   }
   if (path === '/api/eval' && req.method === 'POST') {
     if (!liveEngine) return send(res, 503, { error: 'Stockfish not found' });

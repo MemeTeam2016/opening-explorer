@@ -370,7 +370,7 @@ views.analysis = initAnalysis({
   onExplore, // "Explore" on an analysis row: open that line in the explorer
 });
 views.blunders = initBlunders({ games, prefs, savePrefs, onExplore });
-views.tactics = initTactics({ prefs, savePrefs });
+views.tactics = initTactics({ games, prefs, savePrefs });
 initDownload({ games });
 showView(prefs.view);
 // Exposed for debugging and tests.

@@ -295,6 +295,8 @@ button.primary:hover { filter: brightness(1.06); border-color: var(--accent); }
 
 /* ---------- tactics ---------- */
 .t-top { padding-bottom: 0; }
+.t-pick-summary { margin: 12px 0 0; font-size: 14px; }
+.t-pick-help { margin: 2px 0 0; }
 .t-scan-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
 .t-progress { margin-top: 12px; }
 .t-filters { padding: 0; }

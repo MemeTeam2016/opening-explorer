@@ -6,7 +6,7 @@ import { Chessground } from 'chessground';
 import { Chess } from 'chess.js';
 
 const $ = (id) => document.getElementById(id);
-const API_VERSION = 5; // must match serve.mjs
+const API_VERSION = 6; // must match serve.mjs
 const MATE = 100000;
 const RECENT = 30; // don't repeat any of the last 30 puzzles
 const SEEN_KEY = 'opening-explorer:tactics-seen';
@@ -39,11 +39,30 @@ function sanOf(fen, uci) {
 // "12. Nxe5" / "12... Nxe5" for a SAN played at `ply` (0 = White's first move).
 const numbered = (ply, san) => `${Math.floor(ply / 2) + 1}.${ply % 2 ? '..' : ''} ${san}`;
 
-export function initTactics({ prefs, savePrefs }) {
+export function initTactics({ games = [], prefs, savePrefs }) {
   // gap: how much worse (centipawns) the next best move must be, so the solution is clearly the only good move
-  prefs.tc = { color: 'both', missed: false, gap: 200, ...(prefs.tc || {}) };
+  // pick: which games to scan and to take puzzles from: 'all', 'last' (your last N games) or 'dates'
+  prefs.tc = { color: 'both', missed: false, gap: 200, pick: 'all', last: 200, from: '', to: '', ...(prefs.tc || {}) };
   if (!['both', 'white', 'black'].includes(prefs.tc.color)) prefs.tc.color = 'both';
   if (![100, 200, 300].includes(prefs.tc.gap)) prefs.tc.gap = 200;
+  if (!['all', 'last', 'dates'].includes(prefs.tc.pick)) prefs.tc.pick = 'all';
+  if (!(Number.isInteger(prefs.tc.last) && prefs.tc.last >= 1)) prefs.tc.last = 200;
+
+  // Games newest first, with their keys (as the server names them) and local days.
+  const byNewest = games.map((g) => ({ key: `${g.source}:${g.id}`, date: g.date, day: g.day }))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  let picked = null; // Set of chosen game keys, or null for all games
+  let pickedList = byNewest;
+  let scannedKeys = null; // Set of keys the server has scanned (null until known)
+  function computePick() {
+    const t = prefs.tc;
+    if (t.pick === 'last') pickedList = byNewest.slice(0, t.last);
+    else if (t.pick === 'dates') pickedList = byNewest.filter((g) => (!t.from || g.day >= t.from) && (!t.to || g.day <= t.to));
+    else pickedList = byNewest;
+    picked = t.pick === 'all' ? null : new Set(pickedList.map((g) => g.key));
+  }
+  computePick();
+  const toScan = () => (scannedKeys ? pickedList.filter((g) => !scannedKeys.has(g.key)) : null);
 
   let server = null; // { outdated } once connected
   let puzzles = [];
@@ -115,7 +134,8 @@ export function initTactics({ prefs, savePrefs }) {
 
   // ---------- picking a puzzle ----------
   function pool() {
-    return puzzles.filter((x) => (prefs.tc.color === 'both' || x.meta.myColor === prefs.tc.color)
+    return puzzles.filter((x) => (!picked || picked.has(x.game))
+      && (prefs.tc.color === 'both' || x.meta.myColor === prefs.tc.color)
       && (!prefs.tc.missed || x.played !== x.best)
       && x.bestScore - x.secondScore >= prefs.tc.gap);
   }
@@ -432,7 +452,31 @@ export function initTactics({ prefs, savePrefs }) {
     $('t-forward').disabled = cur >= nodes.length - 1;
   }
 
+  function renderPick() {
+    const t = prefs.tc;
+    for (const b of document.querySelectorAll('[data-t-pick]')) {
+      const on = b.dataset.tPick === t.pick;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    }
+    for (const el of document.querySelectorAll('[data-t-only]')) el.hidden = el.dataset.tOnly !== t.pick;
+    $('t-last').value = t.last;
+    $('t-from').value = t.from;
+    $('t-to').value = t.to;
+    $('t-from').max = t.to || '';
+    $('t-to').min = t.from || '';
+    const n = pickedList.length;
+    const range = n ? ` <span class="muted">(${pickedList[n - 1].day} to ${pickedList[0].day})</span>` : '';
+    let txt = t.pick === 'all' ? `All <b>${fmtInt(n)}</b> games${range}`
+      : t.pick === 'last' ? `Your last <b>${fmtInt(n)}</b> games${range}`
+      : n ? `<b>${fmtInt(n)}</b> games in these dates${range}` : 'No games in these dates';
+    const left = toScan();
+    if (left && n) txt += ` · ${left.length ? `<b>${fmtInt(left.length)}</b> not scanned yet` : 'all scanned'}`;
+    $('t-pick-summary').innerHTML = txt;
+  }
+
   function renderScan() {
+    renderPick();
     const el = $('t-scan-status');
     const run = status?.scan;
     const running = run && run.status === 'running';
@@ -451,13 +495,15 @@ export function initTactics({ prefs, savePrefs }) {
         : `${fmtInt(left)} to go${eta ? ` · about ${fmtEta(eta)} left` : ''}`);
       $('t-bar').style.width = `${run.todo ? (100 * run.done) / run.todo : 100}%`;
     } else if (newGames != null) {
-      if (newGames) {
-        parts.push(`${fmtInt(newGames)} not scanned yet`);
+      // The scan covers the chosen games only (all games: everything not scanned yet).
+      const left = toScan();
+      const k = picked ? (left ? left.length : 0) : newGames;
+      if (k) {
         const per = 6.3 / Math.max(1, status.threads || 10); // seconds per game (measured: 0.63 s with 10 threads on an 8-core PC)
-        $('t-scan').textContent = `Scan ${fmtInt(newGames)} game${newGames === 1 ? '' : 's'} (about ${fmtEta(newGames * per)})`;
+        $('t-scan').textContent = `Scan ${fmtInt(k)} game${k === 1 ? '' : 's'} (about ${fmtEta(k * per)})`;
         $('t-scan').disabled = false;
       } else {
-        $('t-scan').textContent = 'All games scanned';
+        $('t-scan').textContent = !pickedList.length ? 'No games chosen' : picked ? 'These games are all scanned' : 'All games scanned';
         $('t-scan').disabled = true;
       }
     }
@@ -485,7 +531,11 @@ export function initTactics({ prefs, savePrefs }) {
     if (r.from === before) puzzles = puzzles.concat(r.list);
     status = r;
     const running = r.scan && r.scan.status === 'running';
-    if (!running && newGames == null) newGames = (await api('/api/tactics/new')).newGames;
+    if (!running && newGames == null) {
+      const r2 = await api('/api/tactics/new');
+      newGames = r2.newGames;
+      scannedKeys = new Set(r2.scanned || []);
+    }
     if (!running) clearInterval(pollTimer);
     // First puzzles just arrived: show one.
     if (!p && puzzles.length && before === 0) next();
@@ -533,7 +583,9 @@ export function initTactics({ prefs, savePrefs }) {
   // ---------- events ----------
   $('t-scan').onclick = async () => {
     try {
-      status = { ...status, ...(await api('/api/tactics/scan', { action: 'start' })) };
+      const body = { action: 'start' };
+      if (picked) body.keys = (toScan() || pickedList).map((g) => g.key);
+      status = { ...status, ...(await api('/api/tactics/scan', body)) };
       newGames = null;
       startPolling();
       render();
@@ -544,6 +596,27 @@ export function initTactics({ prefs, savePrefs }) {
     newGames = null;
     setTimeout(() => refresh().catch(() => {}), 500);
   };
+  // Changing which games: the next scan covers them, and only their puzzles are shown.
+  const pickChanged = () => {
+    savePrefs();
+    computePick();
+    if (!p || !pool().includes(p)) next(); else render();
+  };
+  for (const b of document.querySelectorAll('[data-t-pick]')) b.onclick = () => { prefs.tc.pick = b.dataset.tPick; pickChanged(); };
+  $('t-last').addEventListener('change', () => {
+    const v = Math.round(Number($('t-last').value));
+    if ($('t-last').value !== '' && Number.isFinite(v)) prefs.tc.last = Math.min(100000, Math.max(1, v));
+    pickChanged();
+  });
+  const onDate = () => {
+    prefs.tc.from = $('t-from').value;
+    prefs.tc.to = $('t-to').value;
+    if (prefs.tc.from && prefs.tc.to && prefs.tc.from > prefs.tc.to) [prefs.tc.from, prefs.tc.to] = [prefs.tc.to, prefs.tc.from];
+    pickChanged();
+  };
+  $('t-from').addEventListener('change', onDate);
+  $('t-to').addEventListener('change', onDate);
+  $('t-date-clear').onclick = () => { prefs.tc.from = prefs.tc.to = ''; pickChanged(); };
   $('t-next').onclick = next;
   $('t-next2').onclick = next;
   $('t-hint').onclick = () => {

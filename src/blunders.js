@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const TIME_CLASSES = ['bullet', 'blitz', 'rapid', 'classical', 'daily'];
 const TIME_NAMES = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', classical: 'Classical', daily: 'Daily' };
 const SHOW_STEP = 100;
-const API_VERSION = 5; // must match serve.mjs
+const API_VERSION = 6; // must match serve.mjs
 const MIN_SECONDS = 0.1;
 const MAX_SECONDS = 600;
 const LOOKUP_CHUNK = 20000;

@@ -4,6 +4,7 @@
 // another random puzzle.
 import { Chessground } from 'chessground';
 import { Chess } from 'chess.js';
+import { fenFile } from './tactics-fen.js';
 
 const $ = (id) => document.getElementById(id);
 const API_VERSION = 6; // must match serve.mjs
@@ -376,6 +377,8 @@ export function initTactics({ games = [], prefs, savePrefs }) {
     $('t-board-col').hidden = !p;
     $('t-filters').hidden = !any;
     const n = pool().length;
+    $('t-fen').disabled = !n;
+    $('t-fen').textContent = `Download ${n === 1 ? 'FEN' : 'FENs'}`;
     $('t-pool').textContent = any ? `${fmtInt(n)} puzzle${n === 1 ? '' : 's'}${n !== puzzles.length ? ` of ${fmtInt(puzzles.length)}` : ''}` : '';
     for (const b of document.querySelectorAll('#t-color button')) b.classList.toggle('on', b.dataset.c === prefs.tc.color);
     $('t-missed').classList.toggle('on', prefs.tc.missed);
@@ -617,6 +620,20 @@ export function initTactics({ games = [], prefs, savePrefs }) {
   $('t-from').addEventListener('change', onDate);
   $('t-to').addEventListener('change', onDate);
   $('t-date-clear').onclick = () => { prefs.tc.from = prefs.tc.to = ''; pickChanged(); };
+  // Download the puzzles that match the filters: one FEN per line, each the position
+  // you're to move in (after the opponent's move).
+  $('t-fen').onclick = () => {
+    const text = fenFile(pool());
+    if (!text) return;
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tactics-${new Date().toISOString().slice(0, 10)}.fen`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   $('t-next').onclick = next;
   $('t-next2').onclick = next;
   $('t-hint').onclick = () => {

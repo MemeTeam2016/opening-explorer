@@ -258,12 +258,18 @@ step and ↑ to go back to the puzzle. **Next puzzle** picks another one at rand
 ones you haven't solved yet (remembered in your browser). Filter by color, or show only the
 puzzles you **missed in the game**.
 
+**Download FENs** (next to the puzzle count) saves the puzzles matching your current filters
+to a `.fen` file, one FEN per line: each is the position you're to move in, after your
+opponent's move, so you can load them into another chess program. The move numbers at the
+end of each FEN aren't the real ones from the game.
+
 ## Tests
 
 ```bash
 node test/explorer.test.mjs
 node test/blunders.test.mjs
 node test/tactics.test.mjs
+node test/tactics-fen.test.mjs
 ```
 
 The first replays every game with chess.js and checks the explorer's counts for every position
@@ -271,7 +277,9 @@ against that brute-force count, with several filter combinations. The second che
 positions the blunder finder uses against chess.js, its game filters, and the blunder rule
 (threshold, the ±10 cap, mates, Black's side) on made-up evaluations. The third checks the
 tactics rule on made-up evaluations and, if Stockfish is found, scans a few short games
-(one with a hanging queen, one quiet).
+(one with a hanging queen, one quiet). The fourth checks the **Download FENs** export:
+promotions, en passant, castling, checks and broken puzzles, then every saved puzzle in
+`data/tactics.json` (legal, the right side to move, the solution playable).
 
 ## Files
 
@@ -285,6 +293,7 @@ tactics rule on made-up evaluations and, if Stockfish is found, scans a few shor
 | `src/blunders.js`, `src/blunders-core.js` | Blunders view, and the move collection and blunder rule it uses |
 | `src/download.js` | Download view (usernames, download progress) |
 | `src/tactics.js`, `tactics.mjs` | Tactics view (puzzles, analysis board), and the background scan in the server |
+| `src/tactics-fen.js` | FENs for the Tactics **Download FENs** button |
 | `serve.mjs`, `engine.mjs` | Local server with the analysis API, and the Stockfish (UCI) wrapper |
 | `build.mjs` | Build script (also turns `openings/*.tsv` into `src/openings-data.json`) |
 | `openings/` | Lichess opening names (`a.tsv`–`e.tsv`) and the script that indexes them |
